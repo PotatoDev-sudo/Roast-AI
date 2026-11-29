@@ -38,7 +38,6 @@ function loadHistory() {
     const saved = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
     historyItems = Array.isArray(saved) ? saved : [];
 
-    // Repair old conversation titles.
     historyItems.forEach(chat => {
       if (
         !chat.title ||
@@ -701,12 +700,27 @@ document.querySelectorAll(".suggestion").forEach(button => {
 });
 
 // ==========================================
-// READ ALOUD
+// READ ALOUD — ANDROID + DESKTOP SUPPORT
 // ==========================================
 
+function getSpeechEngine() {
+  const engine = window.speechSynthesis;
+
+  if (
+    engine &&
+    typeof window.SpeechSynthesisUtterance === "function"
+  ) {
+    return engine;
+  }
+
+  return null;
+}
+
 function stopSpeaking() {
-  if ("speechSynthesis" in window) {
-    window.speechSynthesis.cancel();
+  const engine = getSpeechEngine();
+
+  if (engine) {
+    engine.cancel();
   }
 
   if (activeSpeechButton) {
@@ -716,8 +730,12 @@ function stopSpeaking() {
 }
 
 function readAloud(text, button) {
-  if (!("speechSynthesis" in window)) {
-    showError("Read Aloud is not supported by this browser.");
+  const engine = getSpeechEngine();
+
+  if (!engine) {
+    showError(
+      "Your browser does not provide text-to-speech. Try updating Chrome and Google Speech Services."
+    );
     return;
   }
 
@@ -730,40 +748,109 @@ function readAloud(text, button) {
 
   const speech = new SpeechSynthesisUtterance(text);
 
-  speech.rate = 0.88;
-  speech.pitch = 0.55;
+  speech.rate = 0.9;
+  speech.pitch = 0.85;
   speech.volume = 1;
   speech.lang = "en-US";
 
-  const voices = window.speechSynthesis.getVoices();
-
-  const robotVoice = voices.find(voice =>
-    /Microsoft David|Microsoft Mark|Google US English/i.test(voice.name)
-  );
-
-  if (robotVoice) {
-    speech.voice = robotVoice;
-  }
-
   activeSpeechButton = button;
-
   button.textContent = "⏹ STOP SPEAKING";
 
-  speech.onend = () => {
+  let finished = false;
+
+  function resetButton() {
+    if (finished) return;
+
+    finished = true;
+
     if (activeSpeechButton === button) {
-      button.textContent = "🔊 READ ALOUD";
       activeSpeechButton = null;
+      button.textContent = "🔊 READ ALOUD";
+    }
+  }
+
+  speech.onend = resetButton;
+
+  speech.onerror = (event) => {
+    console.warn("Speech error:", event.error);
+
+    resetButton();
+
+    if (
+      event.error !== "canceled" &&
+      event.error !== "interrupted"
+    ) {
+      showError(
+        "Could not play the voice. Check your phone's text-to-speech settings."
+      );
     }
   };
 
-  speech.onerror = () => {
-    if (activeSpeechButton === button) {
-      button.textContent = "🔊 READ ALOUD";
-      activeSpeechButton = null;
-    }
-  };
+  function startSpeech() {
+    if (activeSpeechButton !== button) return;
 
-  window.speechSynthesis.speak(speech);
+    const voices = engine.getVoices();
+
+    const preferredVoice = voices.find(voice =>
+      /Google.*English|English.*US/i.test(voice.name)
+    );
+
+    const englishVoice = voices.find(voice =>
+      voice.lang && voice.lang.toLowerCase().startsWith("en")
+    );
+
+    speech.voice = preferredVoice || englishVoice || null;
+
+    try {
+      engine.speak(speech);
+    } catch (error) {
+      console.error("Speech playback failed:", error);
+      resetButton();
+
+      showError("Could not start Read Aloud. Please try again.");
+    }
+  }
+
+  // Android may load voices asynchronously.
+  const voices = engine.getVoices();
+
+  if (voices.length > 0) {
+    startSpeech();
+  } else {
+    let started = false;
+
+    const onVoicesChanged = () => {
+      if (started) return;
+
+      started = true;
+
+      engine.removeEventListener(
+        "voiceschanged",
+        onVoicesChanged
+      );
+
+      startSpeech();
+    };
+
+    engine.addEventListener(
+      "voiceschanged",
+      onVoicesChanged
+    );
+
+    // Fallback if the voiceschanged event never fires.
+    setTimeout(() => {
+      if (started) return;
+
+      started = true;
+
+      engine.removeEventListener(
+        "voiceschanged",
+        onVoicesChanged
+      );
+
+      startSpeech();
+    }, 1200);
+  }
 }
 
 // ==========================================
