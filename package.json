@@ -1,0 +1,22 @@
+
+{
+  "name": "roast-ai",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node server.js",
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "@google/generative-ai": "^0.24.1",
+    "express": "^4.21.2"
+  },
+  "devDependencies": {
+    "vercel": "^68.0.0"
+  },
+  "allowScripts": {
+    "esbuild@0.14.47": true
+  }
+}
+
