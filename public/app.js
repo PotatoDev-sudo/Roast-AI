@@ -124,7 +124,6 @@ function renderHistory() {
     row.style.gap = "4px";
     row.style.width = "100%";
 
-    // Chat title button
     const button = document.createElement("button");
 
     button.type = "button";
@@ -144,7 +143,6 @@ function renderHistory() {
       closeSidebar();
     });
 
-    // Delete button
     const deleteButton = document.createElement("button");
 
     deleteButton.type = "button";
@@ -275,7 +273,6 @@ function addMessage(role, text, image = null, save = true) {
 
     actions.className = "message-actions";
 
-    // Copy button
     const copyBtn = document.createElement("button");
 
     copyBtn.type = "button";
@@ -297,7 +294,6 @@ function addMessage(role, text, image = null, save = true) {
       }
     });
 
-    // Read aloud button
     const speakBtn = document.createElement("button");
 
     speakBtn.type = "button";
@@ -495,13 +491,11 @@ imageInput.addEventListener("change", () => {
 
     hideError();
 
-    // /roast + photo = immediate roast.
     if (promptBox.value.trim().toLowerCase() === "/roast") {
       roast();
       return;
     }
 
-    // Photo alone = automatic roast after 2.5 seconds.
     if (!promptBox.value.trim()) {
       if (imageAutoRoastTimer) {
         clearTimeout(imageAutoRoastTimer);
@@ -552,7 +546,6 @@ async function roast() {
 
   const enteredText = promptBox.value.trim();
 
-  // /roast is a command, not text sent to the AI.
   const text = enteredText.toLowerCase() === "/roast"
     ? ""
     : enteredText;
@@ -671,7 +664,6 @@ roastBtn.addEventListener("click", event => {
   roast();
 });
 
-// Enter sends; Shift + Enter makes a new line.
 promptBox.addEventListener("keydown", event => {
   if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
@@ -700,27 +692,432 @@ document.querySelectorAll(".suggestion").forEach(button => {
 });
 
 // ==========================================
-// READ ALOUD — ANDROID + DESKTOP SUPPORT
+// ROAST.AI — FREE VOICE SYSTEM
+// No paid APIs, subscriptions or billing.
 // ==========================================
 
-function getSpeechEngine() {
-  const engine = window.speechSynthesis;
+const speechEngine = window.speechSynthesis;
 
-  if (
-    engine &&
-    typeof window.SpeechSynthesisUtterance === "function"
-  ) {
-    return engine;
-  }
+let availableVoices = [];
 
-  return null;
+let voiceSettings = {
+  voiceURI: "auto",
+  rate: 0.95
+};
+
+const VOICE_STORAGE_KEY = "roastai-voice-settings";
+
+try {
+  const savedVoiceSettings = JSON.parse(
+    localStorage.getItem(VOICE_STORAGE_KEY) || "{}"
+  );
+
+  voiceSettings = {
+    ...voiceSettings,
+    ...savedVoiceSettings
+  };
+} catch (error) {
+  console.warn("Could not load voice settings:", error);
 }
 
-function stopSpeaking() {
-  const engine = getSpeechEngine();
+function saveVoiceSettings() {
+  try {
+    localStorage.setItem(
+      VOICE_STORAGE_KEY,
+      JSON.stringify(voiceSettings)
+    );
+  } catch (error) {
+    console.warn("Could not save voice settings:", error);
+  }
+}
 
-  if (engine) {
-    engine.cancel();
+// ------------------------------------------
+// VOICE SETTINGS DESIGN
+// ------------------------------------------
+
+const voiceSettingsStyle = document.createElement("style");
+
+voiceSettingsStyle.textContent = `
+  #roast-voice-button {
+    position: fixed;
+    right: 18px;
+    bottom: 92px;
+    z-index: 9998;
+    padding: 10px 14px;
+    border: 1px solid #292930;
+    border-radius: 12px;
+    background: #17171d;
+    color: #f5f3ef;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  #roast-voice-button:hover {
+    border-color: #ff553d;
+  }
+
+  #roast-voice-panel {
+    position: fixed;
+    right: 18px;
+    bottom: 145px;
+    z-index: 9999;
+    width: min(310px, calc(100vw - 36px));
+    padding: 17px;
+    border: 1px solid #292930;
+    border-radius: 15px;
+    background: #121216;
+    color: #f5f3ef;
+    box-shadow: 0 10px 35px rgba(0,0,0,.45);
+    font-family: inherit;
+  }
+
+  #roast-voice-panel[hidden] {
+    display: none;
+  }
+
+  #roast-voice-panel label {
+    display: block;
+    margin: 14px 0 7px;
+    color: #b5b5bd;
+    font-size: 12px;
+  }
+
+  #roast-voice-select {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 10px;
+    border: 1px solid #292930;
+    border-radius: 9px;
+    background: #17171d;
+    color: #f5f3ef;
+    font: inherit;
+    font-size: 13px;
+  }
+
+  #roast-voice-rate {
+    width: 100%;
+    accent-color: #ff553d;
+  }
+
+  #roast-voice-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 15px;
+  }
+
+  #roast-voice-actions button {
+    flex: 1;
+    padding: 10px;
+    border: 0;
+    border-radius: 9px;
+    background: #292930;
+    color: white;
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+
+  #roast-voice-preview {
+    background: #ff553d !important;
+  }
+
+  #roast-voice-info {
+    margin-top: 11px;
+    color: #85858f;
+    font-size: 11px;
+    line-height: 1.5;
+  }
+
+  @media(max-width: 500px) {
+    #roast-voice-button {
+      right: 12px;
+      bottom: 85px;
+    }
+
+    #roast-voice-panel {
+      right: 12px;
+      bottom: 138px;
+    }
+  }
+`;
+
+document.head.appendChild(voiceSettingsStyle);
+
+// ------------------------------------------
+// CREATE VOICE SETTINGS
+// ------------------------------------------
+
+const voiceSettingsButton = document.createElement("button");
+
+voiceSettingsButton.id = "roast-voice-button";
+voiceSettingsButton.type = "button";
+voiceSettingsButton.textContent = "🎙️ VOICE SETTINGS";
+voiceSettingsButton.setAttribute("aria-expanded", "false");
+
+document.body.appendChild(voiceSettingsButton);
+
+const voiceSettingsPanel = document.createElement("section");
+
+voiceSettingsPanel.id = "roast-voice-panel";
+voiceSettingsPanel.hidden = true;
+
+voiceSettingsPanel.innerHTML = `
+  <strong>🎙️ Voice Settings</strong>
+
+  <label for="roast-voice-select">Choose a voice</label>
+
+  <select id="roast-voice-select">
+    <option value="auto">Automatic voice</option>
+  </select>
+
+  <label for="roast-voice-rate">
+    Speaking speed:
+    <span id="roast-voice-rate-value">0.95x</span>
+  </label>
+
+  <input
+    id="roast-voice-rate"
+    type="range"
+    min="0.7"
+    max="1.3"
+    step="0.05"
+    value="0.95"
+  >
+
+  <div id="roast-voice-actions">
+    <button id="roast-voice-preview" type="button">
+      ▶ Preview
+    </button>
+
+    <button id="roast-voice-close" type="button">
+      Done
+    </button>
+  </div>
+
+  <div id="roast-voice-info" role="status">
+    Voices are supplied by your device or browser.
+  </div>
+`;
+
+document.body.appendChild(voiceSettingsPanel);
+
+const voiceSelect = $("roast-voice-select");
+const voiceRate = $("roast-voice-rate");
+const voiceRateValue = $("roast-voice-rate-value");
+const voiceInfo = $("roast-voice-info");
+
+// ------------------------------------------
+// LOAD AVAILABLE VOICES
+// ------------------------------------------
+
+function loadAvailableVoices() {
+  if (!speechEngine || !voiceSelect) return;
+
+  availableVoices = speechEngine.getVoices();
+
+  const savedVoiceURI = voiceSettings.voiceURI;
+
+  voiceSelect.innerHTML = "";
+
+  const automaticOption = document.createElement("option");
+
+  automaticOption.value = "auto";
+  automaticOption.textContent = "Automatic voice";
+
+  voiceSelect.appendChild(automaticOption);
+
+  availableVoices
+    .slice()
+    .sort((a, b) => {
+      const languageCompare = a.lang.localeCompare(b.lang);
+
+      return languageCompare || a.name.localeCompare(b.name);
+    })
+    .forEach(voice => {
+      const option = document.createElement("option");
+
+      option.value = voice.voiceURI;
+      option.textContent = `${voice.name} (${voice.lang})`;
+
+      voiceSelect.appendChild(option);
+    });
+
+  const savedVoiceExists = availableVoices.some(
+    voice => voice.voiceURI === savedVoiceURI
+  );
+
+  if (savedVoiceURI !== "auto" && !savedVoiceExists) {
+    voiceSettings.voiceURI = "auto";
+    saveVoiceSettings();
+  }
+
+  voiceSelect.value = voiceSettings.voiceURI;
+
+  voiceInfo.textContent = availableVoices.length
+    ? `${availableVoices.length} voices available on this device. The list may differ on other devices.`
+    : "No voices are available yet. Check your device's speech settings.";
+}
+
+if (speechEngine) {
+  loadAvailableVoices();
+
+  if (typeof speechEngine.addEventListener === "function") {
+    speechEngine.addEventListener(
+      "voiceschanged",
+      loadAvailableVoices
+    );
+  } else {
+    speechEngine.onvoiceschanged = loadAvailableVoices;
+  }
+}
+
+// ------------------------------------------
+// SETTINGS EVENTS
+// ------------------------------------------
+
+voiceSettingsButton.addEventListener("click", () => {
+  voiceSettingsPanel.hidden = !voiceSettingsPanel.hidden;
+
+  voiceSettingsButton.setAttribute(
+    "aria-expanded",
+    String(!voiceSettingsPanel.hidden)
+  );
+
+  if (!voiceSettingsPanel.hidden) {
+    loadAvailableVoices();
+  }
+});
+
+$("roast-voice-close").addEventListener("click", () => {
+  voiceSettingsPanel.hidden = true;
+
+  voiceSettingsButton.setAttribute(
+    "aria-expanded",
+    "false"
+  );
+});
+
+voiceSelect.addEventListener("change", () => {
+  voiceSettings.voiceURI = voiceSelect.value;
+
+  saveVoiceSettings();
+});
+
+voiceRate.value = String(voiceSettings.rate);
+
+voiceRateValue.textContent =
+  `${Number(voiceSettings.rate).toFixed(2)}x`;
+
+voiceRate.addEventListener("input", () => {
+  voiceSettings.rate = Number(voiceRate.value);
+
+  voiceRateValue.textContent =
+    `${voiceSettings.rate.toFixed(2)}x`;
+
+  saveVoiceSettings();
+});
+
+// ------------------------------------------
+// AUTOMATIC LANGUAGE DETECTION
+// ------------------------------------------
+
+function getSpeechLanguage(text) {
+  // Nepali written in Devanagari.
+  if (/[\u0900-\u097F]/.test(text)) {
+    return "ne-NP";
+  }
+
+  // Common Romanized Nepali words.
+  const nepaliMarkers = new Set([
+    "cha",
+    "chha",
+    "xaina",
+    "chaina",
+    "chhaina",
+    "kasto",
+    "kati",
+    "kina",
+    "kasari",
+    "mero",
+    "timi",
+    "tapai",
+    "malai",
+    "timro",
+    "hamro",
+    "haina",
+    "hoina",
+    "ho",
+    "hau",
+    "yesto",
+    "tyo",
+    "yo",
+    "gar",
+    "gara",
+    "garchu",
+    "garyo",
+    "bhayo",
+    "bholi",
+    "aja",
+    "aaja",
+    "paila",
+    "pachi",
+    "ramro",
+    "khana",
+    "pani",
+    "la",
+    "ni",
+    "ra",
+    "xa"
+  ]);
+
+  const words = text.toLowerCase().match(/[a-z]+/g) || [];
+
+  const nepaliCount = words.filter(word =>
+    nepaliMarkers.has(word)
+  ).length;
+
+  if (nepaliCount >= 1) {
+    return "ne-NP";
+  }
+
+  return "en-US";
+}
+
+// ------------------------------------------
+// FIND THE BEST AVAILABLE VOICE
+// ------------------------------------------
+
+function findLanguageVoice(language) {
+  const prefix = language.toLowerCase().split("-")[0];
+
+  return availableVoices.find(voice =>
+    voice.lang.toLowerCase() === language.toLowerCase()
+  ) || availableVoices.find(voice =>
+    voice.lang.toLowerCase().startsWith(prefix)
+  ) || null;
+}
+
+function getSelectedVoice(text) {
+  if (voiceSettings.voiceURI !== "auto") {
+    return availableVoices.find(
+      voice => voice.voiceURI === voiceSettings.voiceURI
+    ) || null;
+  }
+
+  const language = getSpeechLanguage(text);
+
+  return findLanguageVoice(language);
+}
+
+// ------------------------------------------
+// STOP SPEAKING
+// ------------------------------------------
+
+function stopSpeaking() {
+  if (speechEngine) {
+    speechEngine.cancel();
   }
 
   if (activeSpeechButton) {
@@ -729,13 +1126,19 @@ function stopSpeaking() {
   }
 }
 
-function readAloud(text, button) {
-  const engine = getSpeechEngine();
+// ------------------------------------------
+// READ ALOUD
+// ------------------------------------------
 
-  if (!engine) {
+function readAloud(text, button) {
+  if (
+    !speechEngine ||
+    typeof window.SpeechSynthesisUtterance !== "function"
+  ) {
     showError(
-      "Your browser does not provide text-to-speech. Try updating Chrome and Google Speech Services."
+      "Read Aloud is not supported by this browser. Try updating your browser."
     );
+
     return;
   }
 
@@ -748,12 +1151,22 @@ function readAloud(text, button) {
 
   const speech = new SpeechSynthesisUtterance(text);
 
-  speech.rate = 0.9;
-  speech.pitch = 0.85;
+  const selectedVoice = getSelectedVoice(text);
+
+  speech.rate = voiceSettings.rate;
+  speech.pitch = 1;
   speech.volume = 1;
-  speech.lang = "en-US";
+
+  speech.lang = selectedVoice
+    ? selectedVoice.lang
+    : getSpeechLanguage(text);
+
+  if (selectedVoice) {
+    speech.voice = selectedVoice;
+  }
 
   activeSpeechButton = button;
+
   button.textContent = "⏹ STOP SPEAKING";
 
   let finished = false;
@@ -765,14 +1178,15 @@ function readAloud(text, button) {
 
     if (activeSpeechButton === button) {
       activeSpeechButton = null;
+
       button.textContent = "🔊 READ ALOUD";
     }
   }
 
   speech.onend = resetButton;
 
-  speech.onerror = (event) => {
-    console.warn("Speech error:", event.error);
+  speech.onerror = event => {
+    console.warn("Speech playback error:", event.error);
 
     resetButton();
 
@@ -781,7 +1195,7 @@ function readAloud(text, button) {
       event.error !== "interrupted"
     ) {
       showError(
-        "Could not play the voice. Check your phone's text-to-speech settings."
+        "Could not play the voice. Check your device's speech settings."
       );
     }
   };
@@ -789,32 +1203,31 @@ function readAloud(text, button) {
   function startSpeech() {
     if (activeSpeechButton !== button) return;
 
-    const voices = engine.getVoices();
+    const currentVoices = speechEngine.getVoices();
 
-    const preferredVoice = voices.find(voice =>
-      /Google.*English|English.*US/i.test(voice.name)
-    );
+    if (!speech.voice && currentVoices.length) {
+      const automaticVoice = getSelectedVoice(text);
 
-    const englishVoice = voices.find(voice =>
-      voice.lang && voice.lang.toLowerCase().startsWith("en")
-    );
-
-    speech.voice = preferredVoice || englishVoice || null;
+      if (automaticVoice) {
+        speech.voice = automaticVoice;
+        speech.lang = automaticVoice.lang;
+      }
+    }
 
     try {
-      engine.speak(speech);
+      speechEngine.speak(speech);
     } catch (error) {
       console.error("Speech playback failed:", error);
+
       resetButton();
 
-      showError("Could not start Read Aloud. Please try again.");
+      showError(
+        "Could not start Read Aloud. Please try again."
+      );
     }
   }
 
-  // Android may load voices asynchronously.
-  const voices = engine.getVoices();
-
-  if (voices.length > 0) {
+  if (speechEngine.getVoices().length > 0) {
     startSpeech();
   } else {
     let started = false;
@@ -824,7 +1237,7 @@ function readAloud(text, button) {
 
       started = true;
 
-      engine.removeEventListener(
+      speechEngine.removeEventListener(
         "voiceschanged",
         onVoicesChanged
       );
@@ -832,18 +1245,17 @@ function readAloud(text, button) {
       startSpeech();
     };
 
-    engine.addEventListener(
+    speechEngine.addEventListener(
       "voiceschanged",
       onVoicesChanged
     );
 
-    // Fallback if the voiceschanged event never fires.
-    setTimeout(() => {
+    window.setTimeout(() => {
       if (started) return;
 
       started = true;
 
-      engine.removeEventListener(
+      speechEngine.removeEventListener(
         "voiceschanged",
         onVoicesChanged
       );
@@ -852,6 +1264,52 @@ function readAloud(text, button) {
     }, 1200);
   }
 }
+
+// ------------------------------------------
+// PREVIEW SELECTED VOICE
+// ------------------------------------------
+
+$("roast-voice-preview").addEventListener("click", () => {
+  if (
+    !speechEngine ||
+    typeof window.SpeechSynthesisUtterance !== "function"
+  ) {
+    voiceInfo.textContent =
+      "Speech is not supported by this browser.";
+
+    return;
+  }
+
+  stopSpeaking();
+
+  const previewText =
+    "Hello! I am ROAST.AI. Ready for a roast?";
+
+  const preview = new SpeechSynthesisUtterance(previewText);
+
+  const selectedVoice = getSelectedVoice(previewText);
+
+  preview.rate = voiceSettings.rate;
+  preview.pitch = 1;
+  preview.volume = 1;
+
+  preview.lang = selectedVoice
+    ? selectedVoice.lang
+    : "en-US";
+
+  if (selectedVoice) {
+    preview.voice = selectedVoice;
+  }
+
+  try {
+    speechEngine.speak(preview);
+  } catch (error) {
+    console.error("Voice preview failed:", error);
+
+    voiceInfo.textContent =
+      "Could not play this voice. Try another one.";
+  }
+});
 
 // ==========================================
 // SIDEBAR
